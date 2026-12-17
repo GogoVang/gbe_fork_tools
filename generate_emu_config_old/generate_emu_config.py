@@ -7,6 +7,9 @@ from external_components import (
 )
 from controller_config_generator import parse_controller_vdf
 from steam.client import SteamClient
+from steam.core.connection import WebsocketConnection
+from wsproto import events as wsevents
+from wsproto.connection import ConnectionState
 from steam.webauth import WebAuth
 from steam.enums.common import EResult
 from steam.enums.emsg import EMsg
@@ -619,6 +622,31 @@ def write_ini_file(base_path: str, out_ini: dict):
                     f.write(str(kv[0]) + '=' + str(kv[1][0]) + '\n') # key/value pair
                 f.write('\n')
 
+def _fixed_ws_handle_events(self):
+    if not hasattr(self, '_ws_msg_buf'):
+        self._ws_msg_buf = bytearray()
+    for event in self.ws.events():
+        if isinstance(event, wsevents.AcceptConnection):
+            self._ws_msg_buf.clear()
+            self.event_connected.set()
+        elif isinstance(event, wsevents.BytesMessage):
+            self._ws_msg_buf.extend(event.data)
+            if event.message_finished:
+                self.recv_queue.put(bytes(self._ws_msg_buf))
+                self._ws_msg_buf.clear()
+        elif isinstance(event, wsevents.Ping):
+            try:
+                self.socket.sendall(self.ws.send(event.response()))
+            except OSError:
+                pass
+        elif isinstance(event, wsevents.CloseConnection):
+            self._ws_msg_buf.clear()
+            if self.ws.state == ConnectionState.REMOTE_CLOSING:
+                try:
+                    self.socket.sendall(self.ws.send(event.response()))
+                except OSError:
+                    pass
+
 def main():
     USERNAME = ""
     PASSWORD = ""
@@ -695,6 +723,7 @@ def main():
         help()
         sys.exit(1)
 
+    WebsocketConnection._handle_events = _fixed_ws_handle_events
     client = SteamClient(protocol=SteamClient.PROTOCOL_WEBSOCKET)
     if ANON_LOGIN:
         result = client.anonymous_login()
