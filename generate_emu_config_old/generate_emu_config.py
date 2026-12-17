@@ -695,7 +695,7 @@ def main():
         help()
         sys.exit(1)
 
-    client = SteamClient()
+    client = SteamClient(protocol=SteamClient.PROTOCOL_WEBSOCKET)
     if ANON_LOGIN:
         result = client.anonymous_login()
         trials = 5
